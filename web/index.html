@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Nunchaku Score Console</title>
+    <link rel="stylesheet" href="/app.css" />
+  </head>
+  <body class="operator-page">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark">N</span>
+        <div>
+          <p class="eyebrow">NUCHAKU ARENA</p>
+          <h1>Score Console</h1>
+        </div>
+      </div>
+      <div class="top-status">
+        <span id="phase-chip" class="status-chip neutral">THIẾT LẬP</span>
+        <span id="authority-chip" class="status-chip warning">REFEREE FALLBACK</span>
+        <span id="serial-chip" class="serial-state">● Gateway chưa kết nối</span>
+      </div>
+      <div class="top-actions">
+        <button id="settings-button" class="icon-button" title="Thiết lập luật và cảm biến" aria-label="Thiết lập">⚙</button>
+        <button id="audience-button" class="button secondary">Màn hình khán giả ↗</button>
+      </div>
+    </header>
+
+    <main class="operator-main">
+      <section class="scoreboard" aria-label="Bảng điểm trực tiếp">
+        <article class="score-card red-score">
+          <div class="team-heading"><span class="team-dot"></span><span id="red-name">Đội Đỏ</span></div>
+          <div id="red-score" class="score-value">0</div>
+          <span class="team-subtitle">RED CORNER</span>
+        </article>
+
+        <div class="match-center">
+          <span id="round-name" class="round-label">HIỆP 1</span>
+          <time id="match-timer" class="match-timer">00:00</time>
+          <p id="last-decision" class="last-decision">Chờ bắt đầu trận đấu</p>
+          <div class="match-controls">
+            <button id="start-button" class="button success">Bắt đầu</button>
+            <button id="pause-button" class="button secondary">Tạm dừng</button>
+            <button id="reset-button" class="button danger-outline">Đặt lại</button>
+            <button id="finish-button" class="button danger-outline">Kết thúc</button>
+          </div>
+        </div>
+
+        <article class="score-card blue-score">
+          <div class="team-heading"><span class="team-dot"></span><span id="blue-name">Đội Xanh</span></div>
+          <div id="blue-score" class="score-value">0</div>
+          <span class="team-subtitle">BLUE CORNER</span>
+        </article>
+      </section>
+
+      <section class="operator-grid">
+        <div class="column-stack">
+          <article class="panel authority-panel">
+            <div class="panel-heading">
+              <div>
+                <p class="eyebrow">QUYỀN CHẤM ĐÒN ĐẦU</p>
+                <h2 id="authority-title">Đang kiểm tra cảm biến</h2>
+              </div>
+              <label class="switch-wrap" title="Bật/tắt chỉ quyền tự động từ cảm biến; Gateway vẫn ghi nhận dữ liệu">
+                <input id="sensor-enabled" type="checkbox" checked />
+                <span class="switch"></span>
+                <span>Tự động</span>
+              </label>
+            </div>
+            <p id="authority-description" class="muted">Cần cả hai cảm biến raw hoạt động bình thường để tự chấm đòn đầu.</p>
+            <div class="sensor-metrics-grid">
+              <div id="sensor-red-card" class="sensor-card offline"></div>
+              <div id="sensor-blue-card" class="sensor-card offline"></div>
+            </div>
+          </article>
+
+          <article class="panel">
+            <div class="panel-heading">
+              <div>
+                <p class="eyebrow">KẾT NỐI THIẾT BỊ</p>
+                <h2>Gateway & remote</h2>
+              </div>
+              <button id="refresh-ports" class="text-button">Làm mới cổng</button>
+            </div>
+            <div class="serial-controls">
+              <select id="port-select" aria-label="Cổng Serial"></select>
+              <select id="baud-select" aria-label="Tốc độ baud">
+                <option value="921600">921600 baud (khuyến nghị)</option>
+                <option value="460800">460800 baud</option>
+                <option value="115200">115200 baud</option>
+              </select>
+              <button id="serial-connect" class="button secondary">Kết nối</button>
+            </div>
+            <div id="device-list" class="device-list"></div>
+            <label class="record-row"><input id="record-raw" type="checkbox" /> Lưu raw packet vào tệp nghiên cứu</label>
+          </article>
+
+          <article class="panel referee-panel">
+            <div class="panel-heading">
+              <div>
+                <p class="eyebrow">ĐỒNG THUẬN TRỌNG TÀI</p>
+                <h2>4 góc sân</h2>
+              </div>
+              <span id="pending-age" class="small-status">Chưa có pha</span>
+            </div>
+            <div id="vote-matrix" class="vote-matrix"></div>
+            <p class="panel-note">Một remote chỉ có phiếu đầu tiên trong một pha. Cần tối thiểu 3/4 phiếu cùng đội; loại đòn cao nhất của đội đó được chọn.</p>
+          </article>
+        </div>
+
+        <div class="column-stack">
+          <article class="panel timeline-panel">
+            <div class="panel-heading">
+              <div>
+                <p class="eyebrow">NHẬT KÝ QUYẾT ĐỊNH</p>
+                <h2>Audit timeline</h2>
+              </div>
+              <button id="export-button" class="text-button">Xuất JSON</button>
+            </div>
+            <div id="decision-list" class="decision-list" aria-live="polite"></div>
+          </article>
+
+          <article class="panel correction-panel">
+            <div class="panel-heading">
+              <div>
+                <p class="eyebrow">ĐIỀU CHỈNH CÓ KIỂM SOÁT</p>
+                <h2>Quyết định quản lý</h2>
+              </div>
+              <button id="undo-button" class="text-button danger-text">Hoàn tác điểm cuối</button>
+            </div>
+            <form id="manual-form" class="manual-form">
+              <div class="segmented" role="group" aria-label="Đội nhận điểm">
+                <label><input type="radio" name="manual-team" value="1" checked /><span class="red-choice">Đỏ</span></label>
+                <label><input type="radio" name="manual-team" value="2" /><span class="blue-choice">Xanh</span></label>
+              </div>
+              <div class="segmented points" role="group" aria-label="Số điểm">
+                <label><input type="radio" name="manual-points" value="1" /><span>+1</span></label>
+                <label><input type="radio" name="manual-points" value="2" /><span>+2</span></label>
+                <label><input type="radio" name="manual-points" value="3" checked /><span>+3</span></label>
+              </div>
+              <input id="manual-reason" type="text" maxlength="180" placeholder="Lý do bắt buộc (ví dụ: sửa quyết định sau xem lại)" required />
+              <button class="button warning" type="submit">Ghi điểm thủ công</button>
+            </form>
+          </article>
+
+          <details class="panel simulator-panel">
+            <summary><span>Phòng mô phỏng & kiểm thử</span><small>Chỉ dùng khi phát triển</small></summary>
+            <div class="simulator-content">
+              <p>Sensor mô phỏng nghĩa là <strong>mũ của đội đó</strong> nhận va chạm. Với mapping mặc định, điểm sẽ trao cho đối thủ.</p>
+              <div class="button-row">
+                <button class="button mini red-plain" data-sim-impact="1">Va chạm mũ Đỏ</button>
+                <button class="button mini blue-plain" data-sim-impact="2">Va chạm mũ Xanh</button>
+              </div>
+              <div class="simulation-vote-grid">
+                <label>Remote <select id="sim-controller"><option>1</option><option>2</option><option>3</option><option>4</option></select></label>
+                <label>Đội <select id="sim-team"><option value="1">Đỏ</option><option value="2">Xanh</option></select></label>
+                <label>Đòn <select id="sim-attack"><option value="3">Đầu +3</option><option value="2">Thân +2</option><option value="1">Chân +1</option></select></label>
+                <button id="sim-vote" class="button mini secondary" type="button">Gửi phiếu</button>
+              </div>
+            </div>
+          </details>
+        </div>
+      </section>
+    </main>
+
+    <dialog id="settings-dialog" class="settings-dialog">
+      <form id="settings-form" method="dialog">
+        <div class="dialog-heading">
+          <div><p class="eyebrow">THIẾT LẬP LUẬT</p><h2>Ngưỡng & thời gian</h2></div>
+          <button id="close-settings" class="icon-button" type="button" aria-label="Đóng">×</button>
+        </div>
+        <div class="settings-grid">
+          <label>Tên đội Đỏ<input name="red_name" maxlength="24" /></label>
+          <label>Tên đội Xanh<input name="blue_name" maxlength="24" /></label>
+          <label>Tên hiệp<input name="round_name" maxlength="24" /></label>
+          <label>Cửa sổ đồng thời (ms)<input name="simultaneous_window_ms" type="number" min="0" max="1000" /></label>
+          <label>Cửa sổ gom phiếu (ms)<input name="referee_vote_window_ms" type="number" min="100" max="3000" /></label>
+          <label>Khoá chống lặp (ms)<input name="score_lockout_ms" type="number" min="100" max="5000" /></label>
+          <label>Timeout cảm biến (ms)<input name="sensor_health_timeout_ms" type="number" min="100" max="10000" /></label>
+          <label>Ngưỡng Δ gia tốc (g)<input name="impact_delta_g_threshold" type="number" step="0.1" min="0.1" max="20" /></label>
+          <label>Gyro tối đa (°/s)<input name="impact_max_gyro_dps" type="number" step="1" min="1" max="2000" /></label>
+        </div>
+        <label class="check-row"><input name="sensor_awards_opponent" type="checkbox" /> Va chạm trên mũ một đội mặc định trao điểm cho đối thủ</label>
+        <label class="check-row"><input name="require_synced_sensor_clock" type="checkbox" /> Chỉ cho phép auto-score khi firmware báo clock đã đồng bộ</label>
+        <p class="warning-note">Đổi thông số trong trận được lưu vào audit. Với thi đấu chính thức, hãy xác thực ngưỡng bằng dữ liệu thực nghiệm trước khi bật auto-score.</p>
+        <div class="dialog-actions"><button id="cancel-settings" type="button" class="button secondary">Hủy</button><button id="save-settings" class="button success">Lưu thiết lập</button></div>
+      </form>
+    </dialog>
+
+    <div id="toast-region" class="toast-region" aria-live="polite"></div>
+    <script src="/app.js"></script>
+  </body>
+</html>

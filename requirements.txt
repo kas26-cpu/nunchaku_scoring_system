@@ -1,0 +1,3 @@
+# The application and tests run with Python's standard library.
+# Install this only when connecting the physical ESP32 Gateway by USB Serial.
+pyserial>=3.5,<4
