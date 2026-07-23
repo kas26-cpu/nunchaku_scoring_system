@@ -28,6 +28,8 @@ static constexpr uint8_t kEspNowChannel = 1;
 static constexpr uint32_t kSerialBaud = 921600;
 static constexpr size_t kTelemetryQueueDepth = 48;
 static constexpr size_t kRefereeQueueDepth = 16;
+static constexpr uint64_t kTimeSyncPeriodUs = 250000ULL;
+static const uint8_t kBroadcastMac[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
 
 // Development can start with this true.  Before a match, enter all six device
 // MACs below and set it false; the Gateway will then reject unknown senders.
@@ -95,6 +97,9 @@ static volatile uint32_t g_valid_packets = 0;
 static volatile uint32_t g_bad_packets = 0;
 static volatile uint32_t g_rejected_sources = 0;
 static volatile uint32_t g_queue_overflows = 0;
+static uint32_t g_boot_id = 0;
+static uint32_t g_time_sync_sequence = 0;
+static uint64_t g_next_time_sync_us = 0;
 
 static bool isKnownMessageType(uint8_t value) {
   return value >= static_cast<uint8_t>(MessageType::SENSOR_RAW_BATCH) &&
@@ -295,6 +300,22 @@ static bool forwardOnePacket(const QueuedRx &item) {
   return true;
 }
 
+static void sendTimeSync(uint64_t now_us) {
+  TimeSyncPayloadV2 payload = {};
+  payload.gateway_time_us = static_cast<uint32_t>(now_us);
+  payload.sync_sequence = g_time_sync_sequence++;
+
+  uint8_t packet[kMaxPacketSize] = {};
+  const size_t packet_length =
+      buildPacketV2(packet, sizeof(packet), DeviceType::GATEWAY, 0, TeamId::NONE,
+                    MessageType::TIME_SYNC, PACKET_FLAG_NONE, g_boot_id,
+                    payload.sync_sequence, payload.gateway_time_us, &payload,
+                    sizeof(payload));
+  if (packet_length > 0) {
+    esp_now_send(kBroadcastMac, packet, packet_length);
+  }
+}
+
 static bool startEspNowGateway() {
   WiFi.mode(WIFI_STA);
   WiFi.disconnect();
@@ -306,6 +327,17 @@ static bool startEspNowGateway() {
   if (esp_now_init() != ESP_OK) {
     return false;
   }
+
+  esp_now_peer_info_t broadcast_peer = {};
+  memcpy(broadcast_peer.peer_addr, kBroadcastMac, sizeof(kBroadcastMac));
+  broadcast_peer.channel = kEspNowChannel;
+  broadcast_peer.ifidx = WIFI_IF_STA;
+  broadcast_peer.encrypt = false;
+  if (esp_now_add_peer(&broadcast_peer) != ESP_OK) {
+    esp_now_deinit();
+    return false;
+  }
+
   if (esp_now_register_recv_cb(onEspNowReceive) != ESP_OK) {
     esp_now_deinit();
     return false;
@@ -328,6 +360,9 @@ void setup() {
   while (!startEspNowGateway()) {
     delay(500);
   }
+
+  g_boot_id = esp_random();
+  g_next_time_sync_us = static_cast<uint64_t>(esp_timer_get_time()) + 100000ULL;
 }
 
 void loop() {
@@ -338,6 +373,12 @@ void loop() {
   }
   while (xQueueReceive(g_telemetry_queue, &item, 0) == pdPASS) {
     forwardOnePacket(item);
+  }
+
+  const uint64_t now_us = static_cast<uint64_t>(esp_timer_get_time());
+  if (now_us >= g_next_time_sync_us) {
+    sendTimeSync(now_us);
+    g_next_time_sync_us = now_us + kTimeSyncPeriodUs;
   }
   delay(1);
 }

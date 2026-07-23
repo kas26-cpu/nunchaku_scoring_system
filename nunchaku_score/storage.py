@@ -87,6 +87,13 @@ class AuditStore:
                 (self._utc_now(), json.dumps(asdict(config), ensure_ascii=False), self.match_id),
             )
 
+    def update_match_config(self, config: ScoringConfig) -> None:
+        with self._lock, self.connection:
+            self.connection.execute(
+                "UPDATE matches SET config_json = ? WHERE id = ?",
+                (json.dumps(asdict(config), ensure_ascii=False), self.match_id),
+            )
+
     def mark_finished(self) -> None:
         with self._lock, self.connection:
             self.connection.execute("UPDATE matches SET ended_at = ? WHERE id = ?", (self._utc_now(), self.match_id))

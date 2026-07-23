@@ -60,6 +60,8 @@ enum PacketFlag : uint8_t {
   PACKET_FLAG_SENSOR_READ_ERROR = 1u << 0,
   PACKET_FLAG_IMU_CALIBRATION_ERROR = 1u << 1,
   PACKET_FLAG_TRANSPORT_ERROR = 1u << 2,
+  // source_time_us is aligned to the Gateway's micros() clock.
+  PACKET_FLAG_CLOCK_SYNCED = 1u << 3,
 };
 
 // Heartbeat payload byte 3. Both sensor and remote emit a heartbeat each
@@ -71,6 +73,7 @@ enum HeartbeatStatusFlag : uint8_t {
   // Remote: all direct score-button inputs have been configured. Sensor:
   // reserved for a future local-input readiness indicator.
   HEARTBEAT_STATUS_INPUTS_READY = 1u << 2,
+  HEARTBEAT_STATUS_CLOCK_SYNCED = 1u << 3,
 };
 
 #pragma pack(push, 1)
@@ -114,7 +117,16 @@ struct ImuRawBatchPayloadV2 {
   uint8_t sample_count;
   uint8_t sensor_flags;
   ImuRawSampleV2 samples[2];
-  uint8_t reserved[8];
+  uint16_t battery_millivolts;  // Zero when no board-specific ADC is configured.
+  uint8_t reserved[6];
+};
+
+// Gateway broadcasts this periodically. Sensors estimate the offset between
+// their local esp_timer clock and the Gateway's clock from gateway_time_us.
+struct TimeSyncPayloadV2 {
+  uint32_t gateway_time_us;
+  uint32_t sync_sequence;
+  uint8_t reserved[28];
 };
 
 // Matches the laptop format <BBBBIH followed by 26 zero-filled bytes.
@@ -143,6 +155,8 @@ static_assert(sizeof(PacketV2) == kPacketSize, "PacketV2 must be 64 bytes");
 static_assert(sizeof(ImuRawSampleV2) == 12, "ImuRawSampleV2 wire size changed");
 static_assert(sizeof(ImuRawBatchPayloadV2) == kPayloadSize,
               "ImuRawBatchPayloadV2 must occupy payload");
+static_assert(sizeof(TimeSyncPayloadV2) == kPayloadSize,
+              "TimeSyncPayloadV2 must occupy payload");
 static_assert(sizeof(RefereeEventPayloadV2) == kPayloadSize,
               "RefereeEventPayloadV2 must occupy payload");
 static_assert(sizeof(HeartbeatPayloadV2) == kPayloadSize,

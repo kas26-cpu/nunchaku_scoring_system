@@ -23,15 +23,16 @@
       <div class="top-actions">
         <button id="settings-button" class="icon-button" title="Thiết lập luật và cảm biến" aria-label="Thiết lập">⚙</button>
         <button id="audience-button" class="button secondary">Màn hình khán giả ↗</button>
+        <button id="close-project-button" class="icon-button danger-icon" title="Đóng dự án" aria-label="Đóng dự án">⏻</button>
       </div>
     </header>
 
     <main class="operator-main">
       <section class="scoreboard" aria-label="Bảng điểm trực tiếp">
         <article class="score-card red-score">
-          <div class="team-heading"><span class="team-dot"></span><span id="red-name">Đội Đỏ</span></div>
+          <div class="team-heading"><span class="team-dot"></span><span id="red-athlete-name">Vận động viên Đỏ</span></div>
           <div id="red-score" class="score-value">0</div>
-          <span class="team-subtitle">RED CORNER</span>
+          <span id="red-club-name" class="team-subtitle">RED CORNER</span>
         </article>
 
         <div class="match-center">
@@ -41,15 +42,15 @@
           <div class="match-controls">
             <button id="start-button" class="button success">Bắt đầu</button>
             <button id="pause-button" class="button secondary">Tạm dừng</button>
-            <button id="reset-button" class="button danger-outline">Đặt lại</button>
+            <button id="reset-button" class="button danger-outline" title="Tạo trận mới và đặt lại điểm">Trận mới</button>
             <button id="finish-button" class="button danger-outline">Kết thúc</button>
           </div>
         </div>
 
         <article class="score-card blue-score">
-          <div class="team-heading"><span class="team-dot"></span><span id="blue-name">Đội Xanh</span></div>
+          <div class="team-heading"><span class="team-dot"></span><span id="blue-athlete-name">Vận động viên Xanh</span></div>
           <div id="blue-score" class="score-value">0</div>
-          <span class="team-subtitle">BLUE CORNER</span>
+          <span id="blue-club-name" class="team-subtitle">BLUE CORNER</span>
         </article>
       </section>
 
@@ -74,6 +75,31 @@
             </div>
           </article>
 
+          <article class="panel telemetry-panel">
+            <div class="panel-heading">
+              <div>
+                <p class="eyebrow">DỮ LIỆU CẢM BIẾN</p>
+                <h2>Biểu đồ thời gian thực</h2>
+              </div>
+              <span id="telemetry-window" class="small-status">18 giây gần nhất</span>
+            </div>
+            <div class="telemetry-legend" aria-label="Chú giải biểu đồ">
+              <span><i class="legend-line red"></i>Sensor Đỏ</span>
+              <span><i class="legend-line blue"></i>Sensor Xanh</span>
+              <span id="telemetry-state" class="telemetry-state">Đang chờ dữ liệu</span>
+            </div>
+            <div class="telemetry-chart-grid">
+              <figure class="telemetry-figure">
+                <figcaption><span>Δ gia tốc</span><small>g</small></figcaption>
+                <canvas id="delta-chart" aria-label="Biểu đồ độ thay đổi gia tốc của hai sensor"></canvas>
+              </figure>
+              <figure class="telemetry-figure">
+                <figcaption><span>Gyro</span><small>độ/giây</small></figcaption>
+                <canvas id="gyro-chart" aria-label="Biểu đồ gyro của hai sensor"></canvas>
+              </figure>
+            </div>
+          </article>
+
           <article class="panel">
             <div class="panel-heading">
               <div>
@@ -93,6 +119,22 @@
             </div>
             <div id="device-list" class="device-list"></div>
             <label class="record-row"><input id="record-raw" type="checkbox" /> Lưu raw packet vào tệp nghiên cứu</label>
+          </article>
+
+          <article class="panel roster-panel">
+            <div class="panel-heading">
+              <div>
+                <p class="eyebrow">VẬN ĐỘNG VIÊN</p>
+                <h2>Danh sách thi đấu</h2>
+              </div>
+              <span id="roster-status" class="small-status">Chưa nhập CSV</span>
+            </div>
+            <div class="roster-import">
+              <input id="athlete-csv" type="file" accept=".csv,text/csv" aria-label="Tệp CSV vận động viên" />
+              <button id="import-athletes" class="button secondary" type="button">Nhập CSV</button>
+              <button id="download-athlete-template" class="button secondary" type="button">Tải CSV mẫu</button>
+              <label class="match-picker">Trận số<select id="roster-match" aria-label="Chọn số trận"></select></label>
+            </div>
           </article>
 
           <article class="panel referee-panel">
@@ -170,15 +212,20 @@
           <button id="close-settings" class="icon-button" type="button" aria-label="Đóng">×</button>
         </div>
         <div class="settings-grid">
-          <label>Tên đội Đỏ<input name="red_name" maxlength="24" /></label>
-          <label>Tên đội Xanh<input name="blue_name" maxlength="24" /></label>
+          <label>Vận động viên Đỏ<input name="red_athlete_name" maxlength="24" /></label>
+          <label>CLB Đỏ<input name="red_club_name" maxlength="48" /></label>
+          <label>Vận động viên Xanh<input name="blue_athlete_name" maxlength="24" /></label>
+          <label>CLB Xanh<input name="blue_club_name" maxlength="48" /></label>
           <label>Tên hiệp<input name="round_name" maxlength="24" /></label>
+          <label>Thời lượng trận (giây)<input name="match_duration_seconds" type="number" min="10" max="3600" /></label>
           <label>Cửa sổ đồng thời (ms)<input name="simultaneous_window_ms" type="number" min="0" max="1000" /></label>
           <label>Cửa sổ gom phiếu (ms)<input name="referee_vote_window_ms" type="number" min="100" max="3000" /></label>
           <label>Khoá chống lặp (ms)<input name="score_lockout_ms" type="number" min="100" max="5000" /></label>
           <label>Timeout cảm biến (ms)<input name="sensor_health_timeout_ms" type="number" min="100" max="10000" /></label>
           <label>Ngưỡng Δ gia tốc (g)<input name="impact_delta_g_threshold" type="number" step="0.1" min="0.1" max="20" /></label>
           <label>Gyro tối đa (°/s)<input name="impact_max_gyro_dps" type="number" step="1" min="1" max="2000" /></label>
+          <label>Chống lặp va chạm (ms)<input name="impact_refractory_ms" type="number" min="0" max="10000" /></label>
+          <label>Dung sai clock sensor (ms)<input name="sensor_timing_uncertainty_ms" type="number" min="0" max="1000" /></label>
         </div>
         <label class="check-row"><input name="sensor_awards_opponent" type="checkbox" /> Va chạm trên mũ một đội mặc định trao điểm cho đối thủ</label>
         <label class="check-row"><input name="require_synced_sensor_clock" type="checkbox" /> Chỉ cho phép auto-score khi firmware báo clock đã đồng bộ</label>
@@ -186,6 +233,27 @@
         <div class="dialog-actions"><button id="cancel-settings" type="button" class="button secondary">Hủy</button><button id="save-settings" class="button success">Lưu thiết lập</button></div>
       </form>
     </dialog>
+
+    <dialog id="project-close-dialog" class="settings-dialog project-close-dialog">
+      <form method="dialog">
+        <div class="dialog-heading">
+          <div><p class="eyebrow">ĐÓNG ỨNG DỤNG</p><h2>Kết thúc phiên làm việc?</h2></div>
+          <button id="cancel-project-close" class="icon-button" type="button" aria-label="Hủy">×</button>
+        </div>
+        <p class="warning-note">Gateway sẽ ngắt kết nối và cổng Serial được giải phóng.</p>
+        <div class="dialog-actions">
+          <button id="keep-project-open" type="button" class="button secondary">Ở lại</button>
+          <button id="confirm-project-close" type="button" class="button danger">Đóng dự án</button>
+        </div>
+      </form>
+    </dialog>
+
+    <section id="project-closed" class="project-closed" hidden aria-live="polite">
+      <div>
+        <span class="project-closed-mark">N</span>
+        <h2>Ứng dụng đã đóng</h2>
+      </div>
+    </section>
 
     <div id="toast-region" class="toast-region" aria-live="polite"></div>
     <script src="/app.js"></script>

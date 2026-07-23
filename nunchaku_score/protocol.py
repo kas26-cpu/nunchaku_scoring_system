@@ -19,6 +19,7 @@ PROTOCOL_MAGIC = 0x5343
 PROTOCOL_V1_SIZE = 52
 PROTOCOL_V2_SIZE = 64
 RAW_PAYLOAD_SIZE = 36
+RAW_BATTERY_OFFSET = 28
 
 SERIAL_FRAME_MAGIC = b"\xA5\x5A"
 SERIAL_FRAME_VERSION = 1
@@ -63,6 +64,8 @@ class AttackType(IntEnum):
 
 FLAG_SENSOR_READ_ERROR = 1 << 0
 FLAG_IMU_CALIBRATION_ERROR = 1 << 1
+FLAG_TRANSPORT_ERROR = 1 << 2
+FLAG_CLOCK_SYNCED = 1 << 3
 
 V1_STRUCT = struct.Struct("<HBBBBBBII32sI")
 V2_STRUCT = struct.Struct("<HBBBBBBB3xIII36sI")
@@ -119,6 +122,7 @@ class RawSensorBatch:
     sample_period_us: int
     sensor_flags: int
     samples: tuple[RawSample, ...]
+    battery_mv: int | None
 
 
 @dataclass(frozen=True)
@@ -259,7 +263,8 @@ def decode_sensor_raw(packet: Packet) -> RawSensorBatch:
                 source_time_us=(packet.source_time_us + index * sample_period_us) & 0xFFFFFFFF,
             )
         )
-    return RawSensorBatch(sample_period_us, sensor_flags, tuple(samples))
+    battery_mv = struct.unpack_from("<H", packet.payload, RAW_BATTERY_OFFSET)[0] or None
+    return RawSensorBatch(sample_period_us, sensor_flags, tuple(samples), battery_mv)
 
 
 def decode_legacy_sensor_telemetry(packet: Packet) -> dict[str, float | int]:
@@ -406,13 +411,24 @@ def build_gateway_frame(
     return header + packet + struct.pack("<I", crc32(body))
 
 
-def raw_payload(samples: Iterable[tuple[int, int, int, int, int, int]], sample_period_us: int = 4000) -> bytes:
+def raw_payload(
+    samples: Iterable[tuple[int, int, int, int, int, int]],
+    sample_period_us: int = 4000,
+    battery_mv: int = 0,
+    sensor_flags: int = 0,
+) -> bytes:
     """Build a raw-batch payload for tests and the built-in simulator."""
 
     sample_list = list(samples)
     if not 1 <= len(sample_list) <= 2:
         raise ValueError("a raw payload contains one or two samples")
-    payload = bytearray(struct.pack("<HBB", sample_period_us, len(sample_list), 0))
-    for sample in sample_list:
-        payload.extend(RAW_SAMPLE_STRUCT.pack(*sample))
-    return bytes(payload).ljust(RAW_PAYLOAD_SIZE, b"\0")
+    if not 0 <= battery_mv <= 0xFFFF:
+        raise ValueError("battery_mv must fit in an unsigned 16-bit field")
+    if not 0 <= sensor_flags <= 0xFF:
+        raise ValueError("sensor_flags must fit in an unsigned byte")
+    payload = bytearray(RAW_PAYLOAD_SIZE)
+    struct.pack_into("<HBB", payload, 0, sample_period_us, len(sample_list), sensor_flags)
+    for index, sample in enumerate(sample_list):
+        RAW_SAMPLE_STRUCT.pack_into(payload, 4 + index * RAW_SAMPLE_STRUCT.size, *sample)
+    struct.pack_into("<H", payload, RAW_BATTERY_OFFSET, battery_mv)
+    return bytes(payload)

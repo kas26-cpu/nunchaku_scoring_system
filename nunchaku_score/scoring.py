@@ -16,7 +16,11 @@ from dataclasses import asdict, dataclass, field
 from enum import Enum
 from typing import Any
 
-from .protocol import AttackType, FLAG_SENSOR_READ_ERROR, RawSample, Team
+from .protocol import AttackType, FLAG_SENSOR_READ_ERROR, FLAG_TRANSPORT_ERROR, RawSample, Team
+
+
+SENSOR_QUALITY_ERROR_FLAGS = FLAG_SENSOR_READ_ERROR | FLAG_TRANSPORT_ERROR
+IMPACT_WARMUP_SAMPLES = 10
 
 
 class MatchPhase(str, Enum):
@@ -53,16 +57,17 @@ def attack_name(attack: AttackType | int) -> str:
 @dataclass
 class ScoringConfig:
     # Timing and vote policy
+    match_duration_ms: int = 180_000
     simultaneous_window_ms: int = 80
     referee_vote_window_ms: int = 650
     score_lockout_ms: int = 900
     referee_quorum: int = 3
-    sensor_timing_uncertainty_ms: int = 12
+    sensor_timing_uncertainty_ms: int = 5
 
     # Sensor authority and signal quality
     sensor_enabled: bool = True
     sensor_awards_opponent: bool = True
-    require_synced_sensor_clock: bool = False
+    require_synced_sensor_clock: bool = True
     sensor_health_timeout_ms: int = 600
     sensor_error_hold_ms: int = 1_500
     impact_delta_g_threshold: float = 3.0
@@ -70,8 +75,13 @@ class ScoringConfig:
     impact_refractory_ms: int = 450
 
     # Match presentation
+    match_number: int = 1
     red_name: str = "Đội Đỏ"
     blue_name: str = "Đội Xanh"
+    red_athlete_name: str = "Vận động viên Đỏ"
+    blue_athlete_name: str = "Vận động viên Xanh"
+    red_club_name: str = ""
+    blue_club_name: str = ""
     round_name: str = "Hiệp 1"
 
 
@@ -114,6 +124,13 @@ class SensorHealth:
 class ImpactDetector:
     previous_accel_g: float | None = None
     last_impact_ms: float = -1e12
+    clean_samples_since_reset: int = 0
+
+    def reset_baseline(self) -> None:
+        """Discard continuity assumptions after a gap or an invalid raw batch."""
+
+        self.previous_accel_g = None
+        self.clean_samples_since_reset = 0
 
     def ingest(
         self,
@@ -126,9 +143,11 @@ class ImpactDetector:
         gyro_dps = math.sqrt(sample.gx**2 + sample.gy**2 + sample.gz**2) / 65.5
         delta_g = 0.0 if self.previous_accel_g is None else abs(accel_g - self.previous_accel_g)
         self.previous_accel_g = accel_g
+        self.clean_samples_since_reset += 1
 
         detected = (
-            delta_g >= config.impact_delta_g_threshold
+            self.clean_samples_since_reset >= IMPACT_WARMUP_SAMPLES
+            and delta_g >= config.impact_delta_g_threshold
             and gyro_dps <= config.impact_max_gyro_dps
             and event_time_ms - self.last_impact_ms >= config.impact_refractory_ms
         )
@@ -150,6 +169,7 @@ class RefereeVote:
     controller_id: int
     target_team: Team
     attack: AttackType
+    boot_id: int
     event_id: int
     at_ms: float
 
@@ -210,17 +230,18 @@ class ScoringEngine:
         self.lockout_until_ms = 0.0
         self.decisions: list[Decision] = []
         self.activity: deque[dict[str, Any]] = deque(maxlen=250)
-        self.seen_referee_events: deque[tuple[int, int]] = deque(maxlen=512)
-        self._seen_referee_event_set: set[tuple[int, int]] = set()
+        self.seen_referee_events: deque[tuple[int, int, int]] = deque(maxlen=512)
+        self._seen_referee_event_set: set[tuple[int, int, int]] = set()
         self.match_started_at_ms: float | None = None
         self.paused_at_ms: float | None = None
+        self.finished_at_ms: float | None = None
         self.accumulated_pause_ms = 0.0
 
     # ---- Match controls -------------------------------------------------
 
     def start(self, now_ms: float | None = None) -> None:
         now_ms = _now_ms() if now_ms is None else now_ms
-        if self.phase == MatchPhase.LIVE:
+        if self.phase in (MatchPhase.LIVE, MatchPhase.FINISHED):
             return
         if self.phase == MatchPhase.PAUSED and self.paused_at_ms is not None:
             self.accumulated_pause_ms += now_ms - self.paused_at_ms
@@ -241,7 +262,10 @@ class ScoringEngine:
 
     def finish(self, now_ms: float | None = None) -> None:
         now_ms = _now_ms() if now_ms is None else now_ms
+        if self.phase == MatchPhase.FINISHED:
+            return
         self.phase = MatchPhase.FINISHED
+        self.finished_at_ms = now_ms
         self.current_exchange = None
         self._log("match_finished", now_ms, "Kết thúc trận đấu")
 
@@ -253,6 +277,7 @@ class ScoringEngine:
         self.lockout_until_ms = 0.0
         self.match_started_at_ms = None
         self.paused_at_ms = None
+        self.finished_at_ms = None
         self.accumulated_pause_ms = 0.0
         self.phase = MatchPhase.SETUP
         self._log("scores_reset", now_ms, "Đặt lại bảng điểm")
@@ -283,6 +308,7 @@ class ScoringEngine:
     @staticmethod
     def _validate_config_value(key: str, value: Any) -> None:
         limits: dict[str, tuple[float, float]] = {
+            "match_duration_ms": (10_000, 3_600_000),
             "simultaneous_window_ms": (0, 1_000),
             "referee_vote_window_ms": (100, 3_000),
             "score_lockout_ms": (0, 10_000),
@@ -298,9 +324,14 @@ class ScoringEngine:
             lower, upper = limits[key]
             if not lower <= value <= upper:
                 raise ValueError(f"{key} must be between {lower} and {upper}")
-        elif key in ("red_name", "blue_name", "round_name"):
+        elif key == "match_number":
+            if not isinstance(value, int) or value < 1:
+                raise ValueError("match_number must be a positive integer")
+        elif key in ("red_name", "blue_name", "round_name", "red_athlete_name", "blue_athlete_name"):
             if not value.strip() or len(value) > 24:
                 raise ValueError(f"{key} must contain 1–24 characters")
+        elif key in ("red_club_name", "blue_club_name") and len(value) > 48:
+            raise ValueError(f"{key} must contain at most 48 characters")
 
     # ---- Health and raw sensor data ------------------------------------
 
@@ -323,9 +354,12 @@ class ScoringEngine:
             health.legacy_only = False
         elif health.last_raw_ms is None:
             health.legacy_only = True
-        if flags & FLAG_SENSOR_READ_ERROR:
+        if flags & SENSOR_QUALITY_ERROR_FLAGS:
+            was_degraded = health.error_until_ms > now_ms
             health.error_until_ms = now_ms + self.config.sensor_error_hold_ms
-            self._log("sensor_error", now_ms, f"Cảm biến {team_name(wearer_team)} báo lỗi I²C")
+            if not was_degraded:
+                detail = "lỗi I²C" if flags & FLAG_SENSOR_READ_ERROR else "mất mẫu/truyền"
+                self._log("sensor_error", now_ms, f"Cảm biến {team_name(wearer_team)} báo {detail}")
         if clock_synced is not None:
             health.clock_synced = clock_synced
 
@@ -336,16 +370,34 @@ class ScoringEngine:
         *,
         sample_period_us: int,
         now_ms: float | None = None,
+        received_at_ms: float | None = None,
         flags: int = 0,
+        clock_synced: bool | None = None,
     ) -> None:
         """Process raw MPU samples and create impact candidates if warranted."""
 
         now_ms = _now_ms() if now_ms is None else now_ms
-        self.register_sensor_seen(wearer_team, now_ms=now_ms, raw=True, flags=flags)
+        received_at_ms = now_ms if received_at_ms is None else received_at_ms
         if wearer_team not in self._detectors:
             return
-
+        health = self.sensors[wearer_team]
+        stale_before_batch = (
+            health.last_raw_ms is None
+            or received_at_ms - health.last_raw_ms > self.config.sensor_health_timeout_ms
+        )
+        self.register_sensor_seen(
+            wearer_team,
+            now_ms=received_at_ms,
+            raw=True,
+            flags=flags,
+            clock_synced=clock_synced,
+        )
         detector = self._detectors[wearer_team]
+        if flags & SENSOR_QUALITY_ERROR_FLAGS:
+            detector.reset_baseline()
+            return
+        if stale_before_batch:
+            detector.reset_baseline()
         # A packet is emitted only after its batch fills.  Place samples at
         # their estimated capture moments relative to its Gateway receipt.
         last_index = len(samples) - 1
@@ -414,11 +466,12 @@ class ScoringEngine:
         attack: AttackType,
         event_id: int,
         *,
+        boot_id: int = 0,
         pressed: bool = True,
         now_ms: float | None = None,
     ) -> None:
         now_ms = _now_ms() if now_ms is None else now_ms
-        event_key = (controller_id, event_id)
+        event_key = (controller_id, boot_id, event_id)
         if event_key in self._seen_referee_event_set:
             self._log("duplicate_remote", now_ms, "Bỏ qua retry remote trùng", {"controller": controller_id})
             return
@@ -447,7 +500,7 @@ class ScoringEngine:
             exchange.ignored_votes.append({"controller": controller_id, "reason": "first_vote_wins"})
             self._log("ignored_remote", now_ms, "Mỗi trọng tài chỉ có phiếu đầu tiên trong một pha")
             return
-        exchange.votes[controller_id] = RefereeVote(controller_id, target_team, attack, event_id, now_ms)
+        exchange.votes[controller_id] = RefereeVote(controller_id, target_team, attack, boot_id, event_id, now_ms)
         self._log(
             "referee_vote",
             now_ms,
@@ -459,6 +512,9 @@ class ScoringEngine:
 
     def tick(self, now_ms: float | None = None) -> None:
         now_ms = _now_ms() if now_ms is None else now_ms
+        if self.phase == MatchPhase.LIVE and self.remaining_ms(now_ms) <= 0:
+            self.finish(now_ms)
+            return
         exchange = self.current_exchange
         if exchange is None or self.phase != MatchPhase.LIVE:
             return
@@ -649,6 +705,7 @@ class ScoringEngine:
                     "controller": vote.controller_id,
                     "team": int(vote.target_team),
                     "attack": int(vote.attack),
+                    "boot_id": vote.boot_id,
                     "event_id": vote.event_id,
                 }
                 for vote in exchange.votes.values()
@@ -723,7 +780,7 @@ class ScoringEngine:
         self._log("decision", at_ms, reason, decision.public())
         return decision
 
-    def _remember_remote_event(self, event_key: tuple[int, int]) -> None:
+    def _remember_remote_event(self, event_key: tuple[int, int, int]) -> None:
         if len(self.seen_referee_events) == self.seen_referee_events.maxlen:
             stale = self.seen_referee_events.popleft()
             self._seen_referee_event_set.discard(stale)
@@ -747,8 +804,16 @@ class ScoringEngine:
         now_ms = _now_ms() if now_ms is None else now_ms
         if self.match_started_at_ms is None:
             return 0.0
-        endpoint = self.paused_at_ms if self.phase == MatchPhase.PAUSED and self.paused_at_ms else now_ms
+        if self.phase == MatchPhase.PAUSED and self.paused_at_ms is not None:
+            endpoint = self.paused_at_ms
+        elif self.phase == MatchPhase.FINISHED and self.finished_at_ms is not None:
+            endpoint = self.finished_at_ms
+        else:
+            endpoint = now_ms
         return max(0.0, endpoint - self.match_started_at_ms - self.accumulated_pause_ms)
+
+    def remaining_ms(self, now_ms: float | None = None) -> float:
+        return max(0.0, self.config.match_duration_ms - self.elapsed_ms(now_ms))
 
     def status(self, now_ms: float | None = None) -> dict[str, Any]:
         now_ms = _now_ms() if now_ms is None else now_ms
@@ -759,13 +824,15 @@ class ScoringEngine:
             "phase": self.phase.value,
             "scores": {"red": self.scores[Team.RED], "blue": self.scores[Team.BLUE]},
             "elapsed_ms": round(self.elapsed_ms(now_ms)),
+            "remaining_ms": round(self.remaining_ms(now_ms)),
+            "match_duration_ms": self.config.match_duration_ms,
             "config": asdict(self.config),
             "sensor_authority": authority,
             "sensor_auto_available": auto,
             "sensors": {
                 team_name(team).lower(): {
                     "status": health.status(now_ms, self.config),
-                    "last_seen_ago_ms": None if health.last_seen_ms is None else round(now_ms - health.last_seen_ms),
+                    "last_seen_ago_ms": None if health.last_seen_ms is None else max(0, round(now_ms - health.last_seen_ms)),
                     "clock_synced": health.clock_synced,
                     "metrics": health.last_metrics,
                 }

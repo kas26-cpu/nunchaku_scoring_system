@@ -14,6 +14,8 @@ import argparse
 import json
 import mimetypes
 import sys
+import threading
+import time
 import webbrowser
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -34,6 +36,21 @@ class NunchakuServer(ThreadingHTTPServer):
     def __init__(self, address: tuple[str, int], service: MatchService) -> None:
         super().__init__(address, NunchakuHandler)
         self.service = service
+        self._shutdown_requested = False
+        self._shutdown_lock = threading.Lock()
+
+    def request_shutdown(self) -> None:
+        """Stop after the active HTTP response has reached the operator UI."""
+
+        with self._shutdown_lock:
+            if self._shutdown_requested:
+                return
+            self._shutdown_requested = True
+        threading.Thread(target=self._shutdown_after_response, daemon=True).start()
+
+    def _shutdown_after_response(self) -> None:
+        time.sleep(0.1)
+        self.shutdown()
 
 
 class NunchakuHandler(BaseHTTPRequestHandler):
@@ -50,6 +67,16 @@ class NunchakuHandler(BaseHTTPRequestHandler):
             return
         if path == "/api/ports":
             self._json(HTTPStatus.OK, {"ports": self.server.service.ports()})
+            return
+        if path == "/api/athletes/template.csv":
+            body = (
+                "match_number,corner,athlete_name,club_name\r\n"
+                "1,Red,Nguyen Van A,CLB Sao Mai\r\n"
+                "1,Blue,Tran Thi B,CLB Hoa Binh\r\n"
+                "2,Red,Le Van C,CLB Tre Viet\r\n"
+                "2,Blue,Pham Thi D,CLB Hoa Sen\r\n"
+            ).encode("utf-8-sig")
+            self._send_bytes(body, "text/csv; charset=utf-8", "athletes_template.csv")
             return
         if path.startswith("/exports/"):
             self._serve_export(path.removeprefix("/exports/"))
@@ -74,6 +101,14 @@ class NunchakuHandler(BaseHTTPRequestHandler):
             elif path == "/api/export":
                 name = self.server.service.export()
                 self._json(HTTPStatus.OK, {"download": f"/exports/{name}"})
+            elif path == "/api/athletes/import":
+                self._json(
+                    HTTPStatus.OK,
+                    self.server.service.import_athletes_csv(str(payload.get("csv", ""))),
+                )
+            elif path == "/api/project/close":
+                self._json(HTTPStatus.ACCEPTED, {"closing": True})
+                self.server.request_shutdown()
             else:
                 self._json(HTTPStatus.NOT_FOUND, {"error": "Unknown API endpoint"})
         except (KeyError, TypeError, ValueError, SerialUnavailable) as error:
@@ -130,12 +165,15 @@ class NunchakuHandler(BaseHTTPRequestHandler):
     def _send_file(self, path: Path, *, download: bool = False) -> None:
         body = path.read_bytes()
         content_type = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+        self._send_bytes(body, content_type, path.name if download else None)
+
+    def _send_bytes(self, body: bytes, content_type: str, download_name: str | None = None) -> None:
         self.send_response(HTTPStatus.OK)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
-        if download:
-            self.send_header("Content-Disposition", f'attachment; filename="{path.name}"')
+        if download_name:
+            self.send_header("Content-Disposition", f'attachment; filename="{download_name}"')
         self.end_headers()
         self.wfile.write(body)
 

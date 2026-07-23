@@ -78,16 +78,18 @@ CRC-32 uses `init=0xFFFFFFFF`, reflected polynomial `0xEDB88320`, final XOR
 
 ### Sensor raw payload
 
-The first bytes of `SENSOR_RAW_BATCH` payload are:
+The sensor packet payload is:
 
 ```text
-<HBB + one or two <hhhhhh samples + zero padding to 36 bytes
+<HBB + one or two <hhhhhh samples + battery_millivolts:u16 at bytes 28..29 + reserved zeros
 ```
 
 - `<HBB>` is `sample_period_us`, `sample_count` (1–2), `sensor_flags`.
 - Each sample is `ax, ay, az, gx, gy, gz` as signed, unscaled MPU6050 register
   values. Temperature is deliberately omitted because the laptop's V2 decoder
   expects six axes.
+- `battery_millivolts` is the measured pack voltage. It is zero until the
+  optional ADC divider is configured in the sensor build.
 - Firmware configures MPU6050 for ±16 g (2048 LSB/g) and ±500 °/s
   (65.5 LSB/(°/s)); it sends two samples at 500 Hz per radio packet.
 
@@ -122,6 +124,27 @@ Both V2 sensors and remotes send `HEARTBEAT` once per second:
 Raw sensor packets also carry `PACKET_FLAG_SENSOR_READ_ERROR` and
 `PACKET_FLAG_TRANSPORT_ERROR` when applicable. A laptop UI should retain those
 flags as health evidence rather than turn them directly into points.
+
+### Sensor battery monitor
+
+The ESP32-C3 SuperMini has no guaranteed onboard battery-voltage sense route,
+so the firmware leaves it disabled by default. Connect the battery through a
+resistor divider to an unused ADC-capable GPIO, never directly to the GPIO,
+then add the actual wiring values to each sensor environment in
+`firmware/platformio.ini`:
+
+```ini
+build_flags =
+  -DSENSOR_TEAM=1
+  -DSENSOR_BATTERY_ADC_PIN=4
+  -DSENSOR_BATTERY_DIVIDER_RATIO=2.0f
+```
+
+`SENSOR_BATTERY_DIVIDER_RATIO` is `(R_top + R_bottom) / R_bottom`; `2.0f`
+matches two equal resistors. GPIO4 is only an example: use the GPIO connected
+to the divider on the actual board. The laptop displays an estimated 1S LiPo
+percentage from the transmitted voltage; while the radio and MPU are active,
+that percentage is an estimate rather than a fuel-gauge reading.
 
 ## Referee remote wiring — six direct buttons
 
